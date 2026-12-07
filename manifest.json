@@ -1,0 +1,9 @@
+{
+  "id": "read-only-folders",
+  "name": "Read-only Folders",
+  "version": "1.0.0",
+  "minAppVersion": "1.7.2",
+  "description": "지정한 폴더(하위 폴더 포함)의 노트를 읽기 모드로만 열고 수정을 막습니다.",
+  "author": "codemaki",
+  "isDesktopOnly": true
+}
