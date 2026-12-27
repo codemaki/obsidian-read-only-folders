@@ -26,6 +26,17 @@
 	align-self: center;
 }
 
+/* ── 임시 수정 중인 노트 ── */
+.workspace-leaf-content.rof-temp-edit .view-header-title-container::before {
+	content: "🔓";
+	margin-right: 4px;
+	font-size: 0.85em;
+	align-self: center;
+}
+.rof-lock-button.is-active {
+	color: var(--color-orange);
+}
+
 /* ── 설정 ── */
 .rof-folder-input {
 	width: 260px;

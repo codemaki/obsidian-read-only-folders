@@ -1,5 +1,6 @@
 import {
 	App,
+	debounce,
 	FileSystemAdapter,
 	Modal,
 	moment,
@@ -13,9 +14,12 @@ import {
 import { HistoryEntry, isBlockedKind, KIND_LABEL } from "./history";
 import type ReadOnlyFoldersPlugin from "./main";
 import { clampLimit, HISTORY_LIMIT_MAX, HISTORY_LIMIT_MIN } from "./defaults";
+import { isInside } from "./paths";
 import { FolderSuggest } from "./suggest";
 
 const RECENT_IN_SETTINGS = 20;
+/** 이력 창에 한 번에 그리는 최대 행 수. 이력은 10만 건까지 쌓일 수 있어 전부 그리면 창이 멈춘다. */
+const MAX_ROWS = 500;
 const TIME_FORMAT = "YYYY-MM-DD HH:mm:ss";
 
 export class ReadOnlyFoldersSettingTab extends PluginSettingTab {
@@ -39,6 +43,7 @@ export class ReadOnlyFoldersSettingTab extends PluginSettingTab {
 			cls: "setting-item-description",
 			text:
 				"이 폴더와 모든 하위 폴더의 노트는 읽기 모드로만 열리고, 편집 모드로 바꾸거나 체크박스·속성을 바꾸면 막힙니다. " +
+				"잠깐 고쳐야 할 때는 노트 상단의 자물쇠 버튼으로 그 노트만 임시로 풀 수 있습니다. " +
 				"Obsidian 밖(외부 앱, 동기화)이나 다른 플러그인이 바꾼 경우는 막을 수 없어 대신 알림과 이력을 남깁니다.",
 		});
 
@@ -58,7 +63,7 @@ export class ReadOnlyFoldersSettingTab extends PluginSettingTab {
 				inputEl.addClass("rof-folder-input");
 				new FolderSuggest(this.app, inputEl, () => void add());
 				inputEl.addEventListener("keydown", (evt) => {
-					if (evt.key === "Enter" && !evt.isComposing) {
+					if (evt.key === "Enter" && !evt.isComposing && !evt.defaultPrevented) {
 						evt.preventDefault();
 						void add();
 					}
@@ -83,8 +88,7 @@ export class ReadOnlyFoldersSettingTab extends PluginSettingTab {
 					.setIcon("trash-2")
 					.setTooltip("보호 해제")
 					.onClick(async () => {
-						this.plugin.settings.folders.remove(folder);
-						await this.plugin.onFoldersChanged();
+						await this.plugin.setFolders(this.plugin.settings.folders.filter((f) => f !== folder));
 						this.display();
 					}),
 			);
@@ -136,6 +140,11 @@ export class ReadOnlyFoldersSettingTab extends PluginSettingTab {
 		this.historyCountEl = null;
 	}
 
+	/** 보호 폴더 목록이 화면 밖에서 바뀌었을 때, 설정 화면이 열려 있으면 다시 그린다. */
+	refresh() {
+		if (this.historyEl) this.display();
+	}
+
 	/** 이력이 바뀌면 설정 화면의 최근 이력을 다시 그린다. */
 	onHistoryChanged() {
 		const history = this.plugin.settings.history;
@@ -175,11 +184,8 @@ export class ReadOnlyFoldersSettingTab extends PluginSettingTab {
 			return false;
 		}
 		// 새 폴더의 하위 폴더로 이미 등록된 것은 정리
-		const children = folders.filter((f) => f.startsWith(path + "/"));
-		this.plugin.settings.folders = [...folders.filter((f) => !children.includes(f)), path].sort((a, b) =>
-			a.localeCompare(b),
-		);
-		await this.plugin.onFoldersChanged();
+		const children = folders.filter((f) => isInside(f, path));
+		await this.plugin.setFolders([...folders, path]);
 		new Notice(
 			children.length > 0
 				? `🔒 보호 폴더 추가: ${path} (하위 폴더 ${children.length}개는 통합됨)`
@@ -191,12 +197,13 @@ export class ReadOnlyFoldersSettingTab extends PluginSettingTab {
 
 /** 붙여넣은 경로(따옴표, 절대 경로, 앞뒤 슬래시 포함)를 vault 기준 경로로 바꾼다. 빈 입력이면 null */
 function toVaultPath(app: App, raw: string): string | null {
-	let p = raw.trim().replace(/^["']|["']$/g, "").trim();
+	// Finder 에서 복사한 한글 경로는 자모가 분리된 형태(NFD)일 수 있어 비교 전에 NFC 로 맞춘다.
+	let p = raw.normalize("NFC").trim().replace(/^["']|["']$/g, "").trim();
 	if (!p) return null;
 	p = p.replace(/\\/g, "/");
 	const adapter = app.vault.adapter;
 	if (adapter instanceof FileSystemAdapter) {
-		const base = adapter.getBasePath().replace(/\\/g, "/").replace(/\/+$/, "");
+		const base = adapter.getBasePath().normalize("NFC").replace(/\\/g, "/").replace(/\/+$/, "");
 		if (p === base) return "";
 		if (p.startsWith(base + "/")) p = p.slice(base.length + 1);
 	}
@@ -211,7 +218,7 @@ function countFiles(folder: TFolder): number {
 }
 
 /** 이력 표 그리기 (entries 는 표시 순서대로) */
-function renderHistoryTable(app: App, el: HTMLElement, entries: HistoryEntry[]) {
+function renderHistoryTable(app: App, el: HTMLElement, entries: HistoryEntry[], onOpen?: () => void) {
 	el.empty();
 	if (entries.length === 0) {
 		el.createEl("p", { cls: "rof-empty", text: "이력이 없습니다." });
@@ -231,6 +238,7 @@ function renderHistoryTable(app: App, el: HTMLElement, entries: HistoryEntry[]) 
 			const a = pathTd.createEl("a", { text: e.path, href: "#" });
 			a.addEventListener("click", (evt) => {
 				evt.preventDefault();
+				onOpen?.();
 				void app.workspace.getLeaf("tab").openFile(file);
 			});
 		} else {
@@ -243,7 +251,9 @@ function renderHistoryTable(app: App, el: HTMLElement, entries: HistoryEntry[]) 
 function historyToText(entries: HistoryEntry[]): string {
 	return entries
 		.map((e) =>
-			[moment(e.time).format(TIME_FORMAT), KIND_LABEL[e.kind] ?? e.kind, e.path, e.detail ?? ""].join("\t"),
+			[moment(e.time).format(TIME_FORMAT), KIND_LABEL[e.kind] ?? e.kind, e.path, e.detail ?? ""]
+				.map((cell) => cell.replace(/[\t\r\n]+/g, " ")) // 파일 이름에 탭·줄바꿈이 있어도 열이 밀리지 않게
+				.join("\t"),
 		)
 		.join("\n");
 }
@@ -282,19 +292,25 @@ export class HistoryModal extends Modal {
 		contentEl.empty();
 		const total = this.plugin.settings.history.length;
 
+		const search = debounce(() => this.renderTable(tableEl), 150, true);
 		const bar = new Setting(contentEl)
 			.setDesc(`${total}건 (최대 ${this.plugin.settings.historyLimit}건) · 최신순`)
 			.addSearch((s) => {
 				s.setPlaceholder("노트 경로, 종류, 날짜로 찾기").setValue(this.filter);
 				s.onChange((v) => {
 					this.filter = v;
-					this.renderTable(tableEl);
+					search();
 				});
 			})
 			.addButton((b) =>
 				b.setButtonText("복사").onClick(async () => {
-					await navigator.clipboard.writeText(historyToText(this.filtered()));
-					new Notice("이력을 클립보드에 복사했습니다.");
+					try {
+						await navigator.clipboard.writeText(historyToText(this.filtered()));
+						new Notice("이력을 클립보드에 복사했습니다.");
+					} catch (e) {
+						console.error("[read-only-folders]", e);
+						new Notice("클립보드에 복사하지 못했습니다.");
+					}
 				}),
 			)
 			.addButton((b) =>
@@ -314,7 +330,14 @@ export class HistoryModal extends Modal {
 	}
 
 	private renderTable(el: HTMLElement) {
-		renderHistoryTable(this.app, el, this.filtered());
+		const entries = this.filtered();
+		renderHistoryTable(this.app, el, entries.slice(0, MAX_ROWS), () => this.close());
+		if (entries.length > MAX_ROWS) {
+			el.createEl("p", {
+				cls: "rof-empty",
+				text: `최근 ${MAX_ROWS}건만 표시합니다. 나머지 ${entries.length - MAX_ROWS}건은 검색하거나 복사해서 볼 수 있습니다.`,
+			});
+		}
 	}
 
 	onClose() {

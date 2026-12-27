@@ -1,11 +1,13 @@
 {
   "name": "obsidian-read-only-folders",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Obsidian plugin: read-only folders",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
-    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production"
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "test": "node --test tests/unit.test.mjs",
+    "test:e2e": "npm run build && node tests/e2e.mjs"
   },
   "devDependencies": {
     "@codemirror/state": "^6.7.6",

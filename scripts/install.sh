@@ -7,6 +7,8 @@ if [ -z "$VAULT" ] || [ ! -d "$VAULT/.obsidian" ]; then
 	echo "사용법: $0 <vault 경로>  (.obsidian 폴더가 있는 vault 여야 함)" >&2
 	exit 1
 fi
+# 아래에서 작업 폴더를 옮기므로 상대 경로를 먼저 절대 경로로 바꾼다.
+VAULT="$(cd "$VAULT" && pwd)"
 cd "$(dirname "$0")/.."
 npm run build
 DEST="$VAULT/.obsidian/plugins/read-only-folders"
