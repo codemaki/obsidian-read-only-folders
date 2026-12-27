@@ -17,6 +17,11 @@
 	border-left: 4px solid var(--color-orange);
 	cursor: pointer;
 }
+.notice.rof-notice-link,
+.rof-notice-link .notice {
+	border-left: 4px solid var(--color-blue);
+	cursor: pointer;
+}
 
 /* ── 보호된 노트 탭: 제목 앞 자물쇠 ── */
 .workspace-leaf-content.rof-protected .view-header-title-container::before {

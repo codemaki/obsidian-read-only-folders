@@ -92,6 +92,8 @@ export default class ReadOnlyFoldersPlugin extends Plugin {
 	private tempEditEnded = new Map<string, number>();
 	/** Obsidian 이 링크를 고치는 중인 파일 경로 */
 	private linkUpdating = new Set<string>();
+	/** 링크가 업데이트됐지만 아직 요약 알림을 띄우지 않은 보호된 노트 */
+	private linkUpdated = new Set<string>();
 	/** 노트 상단의 임시 수정 버튼 (뷰 단위) */
 	private lockButtons = new Map<MarkdownView, HTMLElement>();
 
@@ -104,6 +106,8 @@ export default class ReadOnlyFoldersPlugin extends Plugin {
 	);
 	private requestApply = debounce(() => this.applyProtection(), 100, true);
 	private requestTempEditCheck = debounce(() => this.endClosedTempEdits(), TEMP_EDIT_CHECK_MS, true);
+	/** 여러 노트가 이어서 바뀌므로 잠잠해진 뒤 한 번만 알린다. */
+	private requestLinkNotice = debounce(() => this.showLinkNotice(), DETECT_BATCH_MS, true);
 	private requestTabRefresh = debounce(() => this.rofTab?.onHistoryChanged(), 200);
 
 	async onload() {
@@ -166,6 +170,7 @@ export default class ReadOnlyFoldersPlugin extends Plugin {
 		if (this.detectTimer !== null) window.clearTimeout(this.detectTimer);
 		this.requestApply.cancel();
 		this.requestTempEditCheck.cancel();
+		this.requestLinkNotice.cancel();
 		this.requestTabRefresh.cancel();
 		this.requestSave.run();
 		this.app.workspace.iterateAllLeaves((leaf) => leaf.view.containerEl.removeClass("rof-protected", "rof-temp-edit"));
@@ -559,8 +564,7 @@ export default class ReadOnlyFoldersPlugin extends Plugin {
 			vault.on("modify", (file) => {
 				const byLinkUpdate = this.linkUpdating.delete(file.path);
 				if (!this.isProtected(file.path) || this.isTempEditChange(file.path)) return;
-				// 링크 자동 업데이트는 정상 동작이므로 알리지 않고 이력에만 남긴다.
-				if (byLinkUpdate) this.addHistory({ time: Date.now(), kind: "link-updated", path: file.path });
+				if (byLinkUpdate) this.reportLinkUpdated(file.path);
 				else this.reportDetected("modified", file.path);
 			}),
 		);
@@ -678,7 +682,30 @@ export default class ReadOnlyFoldersPlugin extends Plugin {
 				text: "외부 앱, 동기화, 다른 플러그인 등으로 바뀌었을 수 있습니다. 클릭하면 이력을 엽니다.",
 			});
 		});
-		const notice = this.showNotice(frag, DETECT_NOTICE_MS, "rof-notice-detect");
+		this.showHistoryNotice(frag, "rof-notice-detect");
+	}
+
+	/** 링크 자동 업데이트는 정상 동작이므로 경고하지 않고, 이력에 남긴 뒤 몇 개인지만 모아서 알린다. */
+	private reportLinkUpdated(path: string) {
+		this.addHistory({ time: Date.now(), kind: "link-updated", path });
+		this.linkUpdated.add(path);
+		this.requestLinkNotice();
+	}
+
+	private showLinkNotice() {
+		const count = this.linkUpdated.size;
+		this.linkUpdated.clear();
+		if (count === 0) return;
+		const frag = createFragment((f) => {
+			f.createDiv({ cls: "rof-notice-title", text: `🔗 보호된 노트 ${count}개의 링크가 자동 업데이트되었습니다` });
+			f.createDiv({ cls: "rof-notice-sub", text: "연결된 노트의 이름이나 위치가 바뀌었습니다. 클릭하면 이력을 엽니다." });
+		});
+		this.showHistoryNotice(frag, "rof-notice-link");
+	}
+
+	/** 클릭하면 이력 창이 열리는 알림 */
+	private showHistoryNotice(frag: DocumentFragment, cls: string) {
+		const notice = this.showNotice(frag, DETECT_NOTICE_MS, cls);
 		noticeEl(notice).addEventListener("click", () => new HistoryModal(this.app, this).open());
 	}
 

@@ -7,7 +7,7 @@ export type HistoryKind =
 	| "temp-edit-start" // 임시 수정 허용
 	| "temp-edit-end" // 임시 수정 종료(다시 잠금)
 	| "modified" // 사후 감지: 내용 변경
-	| "link-updated" // 다른 노트 이름 변경에 따른 링크 자동 업데이트 (알림 없음)
+	| "link-updated" // 다른 노트 이름 변경에 따른 링크 자동 업데이트 (개수만 모아서 알림)
 	| "renamed" // 사후 감지: 이름 변경/이동(보호 폴더 밖으로 포함)
 	| "moved-in" // 사후 감지: 보호 폴더 안으로 이동
 	| "deleted" // 사후 감지: 삭제

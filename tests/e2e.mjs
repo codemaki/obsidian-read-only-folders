@@ -26,6 +26,8 @@ const FILES = {
 	"보호/n2.md": "x\n",
 	"보호/n3.md": "y\n",
 	"보호/A.md": "[[B]] [[B|별칭]] [md](../other/B.md)\n",
+	"보호/A2.md": "[[B]]\n",
+	"other/A3.md": "[[B]]\n", // 보호되지 않은 노트는 개수에 넣지 않는다
 	"상위/잠금/k.md": "k\n",
 	"other/B.md": "b\n",
 	"free.md": NOTE,
@@ -201,13 +203,26 @@ const GROUPS = {
 			reset();
 			await app.fileManager.renameFile(file("other/B.md"), "other/BBB.md");
 			await Z(3500);
-			return { kinds: kinds(), alerts: alerts() };
+			const summaries = [...document.querySelectorAll(".notice")].map((n) => n.innerText).filter((t) => t.includes("🔗"));
+			return { kinds: kinds(), alerts: alerts(), summaries };
 		});
 		check("이름이 바뀐 노트의 링크는 업데이트됨", fs.readFileSync(a, "utf8") === "[[BBB]] [[BBB|별칭]] [md](BBB.md)\n");
-		check("링크 업데이트는 알림 없이 이력만", result.alerts === 0 && result.kinds.join() === "link-updated", result);
+		check("링크 업데이트는 경고 없이 노트마다 이력", result.alerts === 0 && result.kinds.join() === "link-updated,link-updated", result);
+		check(
+			"링크 업데이트 요약 알림은 한 번, 보호된 노트 수만",
+			result.summaries.length === 1 && result.summaries[0].includes("보호된 노트 2개"),
+			result,
+		);
+		check("요약 알림을 클릭하면 이력 창", await ev(async () => {
+			[...document.querySelectorAll(".notice")].find((n) => n.innerText.includes("🔗")).click();
+			await Z(300);
+			const opened = !!document.querySelector(".rof-history-modal");
+			document.querySelectorAll(".modal-close-button").forEach((b) => b.click());
+			return opened;
+		}));
 		fs.appendFileSync(a, "external\n");
 		await sleep(2500);
-		check("그 뒤의 외부 변경은 알림", await ev(() => alerts() === 1 && kinds().join() === "link-updated,modified"));
+		check("그 뒤의 외부 변경은 알림", await ev(() => alerts() === 1 && kinds().join() === "link-updated,link-updated,modified"));
 	},
 
 	async settings({ ev, check, vault }) {
